@@ -140,8 +140,9 @@ What's in the bundle:
   only job is to be an identity. See
   [Why there's an applet in it](#why-theres-an-applet-in-it) below; it is the
   one file here you can't read, and it does one thing.
-- `Contents/Resources/Scripts/main.scpt` — the one line of AppleScript the
-  applet runs: _start `launcher.sh`, and stay alive while it does._
+- `Contents/Resources/Scripts/main.scpt` — the few lines of AppleScript the
+  applet runs: _start `launcher.sh`, and stay open while it runs._ The source
+  is in `bundle-app.sh`.
 - `Contents/Resources/launcher.sh` — the actual launcher, and readable like
   everything else: it checks you're paired, redirects the log, and runs
   `start.sh` **in this repo**. The app is a wrapper, not a copy: update the
@@ -277,10 +278,20 @@ rather than Apple's. The walk then stops at the app, and:
   nothing.
 
 That last point is the one worth having. The applet is also the one file in this
-project you can't read, so it's given as little to do as possible: a single line
-of AppleScript that starts `launcher.sh` and then stays alive as its parent —
-it has to stay, because the permission is pinned to a process that's there to be
-pinned to. Everything else remains shell you can read.
+project you can't read, so it's given as little to do as possible: a few lines
+of AppleScript that start `launcher.sh` and then stay open for as long as the
+server runs. It has to stay, because the permission is pinned to a process
+that's there to be pinned to. Everything else remains shell you can read.
+
+It's a **stay-open** applet, and that's what keeps it off Activity Monitor's red
+_Not Responding_ list. An earlier version waited inside `do shell script` for
+the whole life of the server, and an app that is busy waiting doesn't answer
+macOS, so it showed as _Not Responding_ and its Quit did nothing. Now
+`launcher.sh` starts in the background and the applet goes back to answering
+macOS, idle until something happens. When the server stops, `launcher.sh`
+quits the applet. When the applet is asked to quit, from Activity Monitor or
+by logging out, it runs `launcher.sh --stop` first, so the server goes down
+with it.
 
 If `osacompile` is somehow missing, `bundle-app.sh` falls back to the old shape —
 `launcher.sh` as the executable — and says so on the way past. That still works;
@@ -329,9 +340,8 @@ Then:
    on keeps the wide grant you just went to the trouble of avoiding.
 4. **To stop it:** pick _Stop server_ from the **⌨** in the menu bar. Or
    double-click `stop.command` in the Desktop `diy-mac-remote` folder, or run
-   [`./stop.sh`](../stop.sh). Quitting `diy-remote-server` in Activity Monitor is
-   the one thing that won't do it — that stops the applet, and the server it
-   started is its own process and carries on serving.
+   [`./stop.sh`](../stop.sh). Quitting `diy-remote-server` in Activity Monitor
+   stops it too.
 5. **From then on it starts itself**, at every login, so step 2 is a one-time
    thing — see [Starting it at login](#starting-it-at-login) above, including
    how to turn that off.

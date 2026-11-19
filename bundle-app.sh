@@ -30,8 +30,10 @@
 # app's child. Node started any other way is a stranger to it again.
 #
 # The applet is the one file here you cannot read, so it is given as little to
-# do as possible: one line of AppleScript that runs launcher.sh, which is the
-# same readable shell script this bundle always used.
+# do as possible: a few lines of AppleScript that start launcher.sh, which is
+# the same readable shell script this bundle always used. The applet then stays
+# open and responsive until launcher.sh quits it, and a quit sent to the applet
+# goes to launcher.sh too.
 #
 # What one run does
 # -----------------
@@ -45,7 +47,7 @@
 #                                              background-agent flag)
 #            MacOS/diy-remote-server        <- the applet: the app's identity,
 #                                              and all it does is start ↓
-#            Resources/Scripts/main.scpt    <- the one line of AppleScript
+#            Resources/Scripts/main.scpt    <- the few lines of AppleScript
 #            Resources/launcher.sh          <- the real launcher, readable, runs
 #                                              start.sh (or start-plain.sh)
 #                                              in THIS repo
@@ -304,35 +306,71 @@ CONTENTS="$STAGE/$APP_NAME.app/Contents"
 # See "Why there is an applet in here" at the top. `osacompile` turns the
 # AppleScript below into an .app whose executable is a real Mach-O — the thing
 # macOS is willing to hold responsible for what it launches. The AppleScript is
-# kept to the smallest possible job: find launcher.sh inside this same bundle
-# and run it. Everything you would actually want to read stays in that shell
-# script.
+# kept to the smallest possible job: start launcher.sh, which sits inside this
+# same bundle, stay open while it runs, and hand it a quit. Everything you would
+# actually want to read stays in that shell script.
+#
+# Stay-open (`osacompile -s`) is what keeps the app answering macOS. An applet
+# that sits inside `do shell script` until the server stops is busy for the
+# whole time the server runs, and a busy app answers nothing: Activity Monitor
+# lists it in red as "Not Responding", and its Quit does nothing. So launcher.sh
+# starts in the background, the applet goes back to its event loop, and
+# launcher.sh quits the applet when the server stops.
 BUNDLE_KIND="script"
 if command -v osacompile >/dev/null 2>&1; then
   # Quoted heredoc: this is AppleScript, and nothing in it is for the shell to
   # expand. Tabs, because that is how AppleScript indents itself.
   cat > "$STAGE/main.applescript" <<'APPLESCRIPT'
+-- A stay-open applet: it stays open, answering macOS, for as long as the
+-- server runs. Staying is the point: macOS pins the Accessibility permission
+-- to this app only while this process is here to be pinned to.
+--
+-- No properties and no globals, on purpose. An applet can save those back into
+-- its own script when it quits, and a bundle that rewrites itself no longer
+-- matches its signature, which is what its permissions are pinned to.
+
 on run
-	-- Start launcher.sh, which sits in this same bundle, and then stay alive as
-	-- its parent for as long as the server runs. Staying is the point: macOS
-	-- pins the Accessibility permission to this app only while this process is
-	-- here to be pinned to.
-	set appPath to POSIX path of (path to me)
-	set launcherPath to appPath & "Contents/Resources/launcher.sh"
+	-- Start launcher.sh in the background. The redirections are what let do
+	-- shell script return at once instead of waiting on the server. $PPID is
+	-- this applet, as seen by the shell it starts: launcher.sh uses it to quit
+	-- the applet when the server stops.
 	try
-		-- A year. Left alone, do shell script gives up after two minutes and
-		-- takes the server down with it.
-		with timeout of 31536000 seconds
-			do shell script quoted form of launcherPath
-		end timeout
+		do shell script "DIY_APPLET_PID=$PPID " & quoted form of (my launcherPath()) & " </dev/null >/dev/null 2>&1 &"
+	on error
+		-- Nothing started, so there is nothing to stay open for. launcher.sh
+		-- reports its own refusals in dialogs; there is no second one here.
+		quit
 	end try
-	-- No error handler on purpose: launcher.sh reports its own refusals in
-	-- dialogs you can act on, and a raw AppleScript error on top of one of
-	-- those would be noise.
 end run
+
+on reopen
+	-- Double-clicked while already running. This applet only runs while the
+	-- server does (launcher.sh quits it when the server stops), so there is
+	-- nothing to start.
+end reopen
+
+on quit
+	-- Quit in Activity Monitor, or logging out: stop the server first. A server
+	-- left running without this applet would have no app holding its
+	-- permissions.
+	try
+		do shell script quoted form of (my launcherPath()) & " --stop"
+	end try
+	continue quit
+end quit
+
+on idle
+	-- Nothing to check: launcher.sh says when to go. This only sets how long
+	-- the applet sleeps before macOS calls it again (seconds).
+	return 3600
+end idle
+
+on launcherPath()
+	return (POSIX path of (path to me)) & "Contents/Resources/launcher.sh"
+end launcherPath
 APPLESCRIPT
 
-  if osacompile -o "$STAGE/$APP_NAME.app" "$STAGE/main.applescript" >/dev/null 2>&1 \
+  if osacompile -s -o "$STAGE/$APP_NAME.app" "$STAGE/main.applescript" >/dev/null 2>&1 \
      && [ -f "$CONTENTS/MacOS/applet" ]; then
     # Give it the name you will see in Activity Monitor. The applet finds its
     # script through the bundle, not through its own filename.
@@ -467,6 +505,10 @@ if [ "$BUNDLE_KIND" = "applet" ] && [ -x "$PB" ]; then
   plist_set CFBundleIconFile    string AppIcon
   plist_set LSUIElement              bool true
   plist_set LSRequiresNativeExecution bool true
+  # osacompile -s already set this; it is what makes the applet stay open, and
+  # an applet that quits as soon as it has started launcher.sh would leave the
+  # server with no app holding its permissions.
+  plist_set OSAAppletStayOpen        bool true
   plist_set NSHumanReadableCopyright string "diy-mac-remote — MIT licensed, built on your own Mac"
   plist_set NSDesktopFolderUsageDescription   string "$APP_NAME runs the diy-mac-remote server from the folder you built it from. It needs this only because that folder is on your Desktop — move the folder elsewhere and it never asks."
   plist_set NSDocumentsFolderUsageDescription string "$APP_NAME runs the diy-mac-remote server from the folder you built it from. It needs this only because that folder is in Documents — move the folder elsewhere and it never asks."
@@ -533,6 +575,45 @@ LOG="\$DIR/server.log"
 # Contents/MacOS (without it) — two levels up is the bundle either way.
 APP_BUNDLE="\$(cd "\$(dirname "\$0")/../.." && pwd)"
 MENU_JS="\$APP_BUNDLE/Contents/Resources/menubar.js"
+
+# --- launcher.sh --stop: the applet is quitting ---------------------------------
+# When the applet is asked to quit (Quit in Activity Monitor, or logging out),
+# it runs this script a second time as "launcher.sh --stop" to take the server
+# down first. That copy finds the running launcher through launcher.pid, checks
+# that the process really is this script before signalling it (a pid file can
+# outlive its process, and pids get reused), and sends it a TERM, which its trap
+# passes on to the server. Then it gives the server a few seconds to finish, so
+# the applet does not quit while the server is still shutting down.
+if [ "\${1:-}" = "--stop" ]; then
+  PID=\$(cat "\$DIR/launcher.pid" 2>/dev/null || true)
+  case "\$PID" in ''|*[!0-9]*) exit 0 ;; esac
+  case "\$(ps -o command= -p "\$PID" 2>/dev/null || true)" in
+    *"\$0"*) kill "\$PID" 2>/dev/null || exit 0 ;;
+    *) exit 0 ;;
+  esac
+  i=0
+  while [ "\$i" -lt 20 ] && kill -0 "\$PID" 2>/dev/null; do
+    sleep 0.25
+    i=\$((i + 1))
+  done
+  exit 0
+fi
+
+# --- The applet goes when we do -------------------------------------------------
+# The applet started this script in the background and went back to answering
+# macOS, so it cannot tell by itself when the server is done. This script tells
+# it, on every way out (a refusal below, the server stopping, a TERM), by
+# sending it a TERM in turn. DIY_APPLET_PID is the applet's pid, handed over
+# when it started us. It is checked before use, because the applet may already
+# be gone and its pid reused by another process. In the shell-script shape
+# there is no applet and no DIY_APPLET_PID, so this does nothing.
+quit_applet() {
+  case "\${DIY_APPLET_PID:-}" in ''|*[!0-9]*) return 0 ;; esac
+  case "\$(ps -o command= -p "\$DIY_APPLET_PID" 2>/dev/null || true)" in
+    *"/Contents/MacOS/$EXEC_NAME"*) kill "\$DIY_APPLET_PID" 2>/dev/null || true ;;
+  esac
+}
+trap quit_applet EXIT
 
 # A bundled app has no terminal to print to, so anything you must actually read
 # goes into a dialog box.
@@ -626,9 +707,14 @@ echo "=== \$(date) — started by $APP_NAME ==="
 SERVER_PID=\$!
 echo "\$SERVER_PID" > "\$DIR/server.pid"
 
-# Ctrl-C has nowhere to come from here, but a "Quit" from Activity Monitor
-# arrives as a TERM — pass it on so the server goes down with the app.
+# Ctrl-C has nowhere to come from here, but quitting the applet (in Activity
+# Monitor, or by logging out) arrives as a TERM through "launcher.sh --stop" —
+# pass it on so the server goes down with the app.
 trap 'kill \$SERVER_PID 2>/dev/null || true' TERM INT
+
+# Written only now that the trap is in place, so that "launcher.sh --stop"
+# never signals a launcher that would not pass the TERM on to the server.
+echo "\$\$" > "\$DIR/launcher.pid"
 
 # --- Something to look at, and a way to stop -----------------------------------
 # An app with no Dock icon and no window gives you nothing to tell you it worked,
@@ -666,7 +752,7 @@ fi
 
 wait "\$SERVER_PID" || STATUS=\$?
 STATUS=\${STATUS:-0}
-rm -f "\$DIR/server.pid"
+rm -f "\$DIR/server.pid" "\$DIR/launcher.pid"
 
 # If the server went down some other way -- stop.command, a crash -- the menu bar
 # item (or the dialog) is now advertising something that is not there. Take it
@@ -1108,7 +1194,7 @@ fi
 if [ "$BUNDLE_KIND" = "applet" ]; then
   echo "  Contents/MacOS/$EXEC_NAME -> the applet: the identity macOS holds"
   echo "                               responsible, and nothing else"
-  echo "  Resources/main.scpt (Scripts/) -> the one line that starts the launcher"
+  echo "  Resources/main.scpt (Scripts/) -> the few lines that start the launcher"
   echo "  Resources/launcher.sh     -> runs $START_NAME in $SCRIPT_DIR${ARGS_SHOWN:+ (mode:$ARGS_SHOWN)}"
 else
   echo "  Contents/MacOS/$EXEC_NAME -> runs $START_NAME in $SCRIPT_DIR${ARGS_SHOWN:+ (mode:$ARGS_SHOWN)}"
@@ -1151,9 +1237,7 @@ echo
 echo "  4) To stop it: double-click stop.command in the Desktop diy-mac-remote"
 echo "     folder, or run ./stop.sh here."
 if [ "$BUNDLE_KIND" = "applet" ]; then
-  echo "     Quitting '$EXEC_NAME' in Activity Monitor stops the applet, but"
-  echo "     the server it started is a separate process and keeps running —"
-  echo "     so use stop.command instead."
+  echo "     Quitting '$EXEC_NAME' in Activity Monitor stops it too."
 fi
 echo
 case "$AT_LOGIN_STATE" in

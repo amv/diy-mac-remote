@@ -275,8 +275,7 @@ Screen app carries the pairing and the address with it.
 
 - **To stop the server:** _Stop server_ under the **⌨** in the menu bar, or
   double-click **stop.command** in the Desktop folder (or `./stop.sh` here).
-  Quitting the app in Activity Monitor is not the same thing — that stops the
-  applet, and the server it started keeps running.
+  Quitting the app in Activity Monitor stops it too.
 - **Its output** goes to `~/.diy-mac-remote/server.log`.
 - **To stop it starting at login:** switch **DIY Remote Server** off in _System
   Settings → General → Login Items_, or run `./bundle-app.sh --no-at-login`
