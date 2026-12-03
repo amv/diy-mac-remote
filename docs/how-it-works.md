@@ -175,8 +175,9 @@ encKey  = SHA256("diy-mac-remote-enc:" + secret)
 macKey  = SHA256("diy-mac-remote-mac:" + secret)
 ```
 
-`o` is an **array** of ops: the client coalesces keystrokes pressed within a short
-window into one message (see padding/batching in [Security](security.md)). The server verifies the MAC
+`o` is an **array** of ops: whatever the client collects while an earlier
+request is still out goes as one message (see padding and timing in
+[Security](security.md)). The server verifies the MAC
 over the ciphertext, decrypts, checks the nonce and counter, then runs the ops in
 order.
 
@@ -338,6 +339,11 @@ auditable as the code it checks. It covers the security-critical parts:
   stops on that edge, so the way back has no dead zone. A move still crosses
   onto another display, and a display plugged in, unplugged or resized between
   two moves is what the second one sees.
+- **`batcher.test.js`** — how the page batches input, run from the page itself:
+  nothing new goes while a request is out, what piled up goes the moment the
+  answer is back, a drag made meanwhile still arrives as a drag, slow movement
+  keeps its fractions, and a pile after a stall is split into requests the
+  servers will take.
 - **`protocol.test.js`** — the line protocol: that a value survives the trip
   whatever it holds, and that nothing a client can send — a newline, a stray
   percent sign, bytes that aren't text — can break the framing.

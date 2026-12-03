@@ -30,10 +30,14 @@ attacker can start operating your keyboard and mouse. You do not want that.
    - **Length hiding:** plaintext is padded with spaces to a multiple of 256
      bytes before encryption, so a single letter, a modifier combo, and a mouse
      move all look the same size on the wire (a stream cipher otherwise leaks length).
-   - **Timing hiding (light):** sends are quantized to a ~50 ms grid and
-     keystrokes in the same window are batched into one message, blurring precise
-     inter-keystroke timing. (Full timing privacy would need constant-rate cover
-     traffic; this is a deliberate light touch.)
+   - **Timing is not hidden.** Input goes out the moment it happens, so someone
+     watching the network can see when each request leaves the phone, and from
+     that roughly when you type: your rhythm, not the keys. Only input that
+     arrives while an earlier request is still out is merged into one message.
+     Hiding timing for real would take constant-rate dummy traffic, which costs
+     battery and lag; a remote has to feel immediate, so this doesn't. A merged
+     batch of many operations also pads to a larger multiple of 256 bytes, so its
+     size says roughly how much was in it.
 3. **Authentication.** **Encrypt-then-MAC** with HMAC-SHA256 over the ciphertext;
    the server verifies the MAC _before_ decrypting. The secret itself is never
    transmitted.

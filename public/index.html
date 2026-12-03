@@ -599,6 +599,119 @@ var Rekey = (function () {
   return { create: create, PENDING: PENDING, NEXT: NEXT };
 })();
 </script>
+<script>
+/*
+ * Batching what the phone sends.
+ *
+ * Input goes out as one request once the event that produced it has been
+ * handled (a window of windowMs, 0 on the phone), and never while an earlier
+ * request is still waiting for its answer: the server takes counters strictly in
+ * order, so requests go one at a time (see flushBatch). Whatever arrives
+ * meanwhile is merged and sent the moment the answer is back. That is where the
+ * batching comes from: on a slow link, fewer and larger requests, where a fixed
+ * timer would build a backlog for the cursor to trail behind.
+ *
+ * Merging keeps the order things happened in. Pointer movement and scrolling are
+ * running sums, closed off whenever a click or a key comes along, so a quick drag
+ * (button down, move, button up) still arrives as that and not as "move, then
+ * click". The sums keep their fractions: only whole points are sent, and the rest
+ * waits for the next move, so slow movement is neither lost nor rounded towards
+ * one direction.
+ *
+ * A request carries at most maxOps operations and about maxBytes of them as
+ * JSON, and the rest goes in the next one. A single operation larger than that (a
+ * long paste) still goes, alone.
+ *
+ *   send(ops)            -> Promise, settled once the request is answered or has
+ *                           failed (which of the two does not matter here)
+ *   setTimeout(fn, ms)   the timer
+ *   windowMs, maxOps, maxBytes
+ *
+ * Everything is passed in, so this is the same code under test as on the phone
+ * (test/batcher.test.js).
+ */
+var Batcher = (function () {
+  // UTF-8 length of a string, without needing TextEncoder.
+  function utf8Length(s) {
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
+
+  function create(d) {
+    var queue = [];              // closed operations, in the order they happened
+    var mx = 0, my = 0, sy = 0;  // the open movement and scroll sums
+    var timer = false, busy = false;
+
+    // Turn the whole points of the open sums into operations; the fractions stay.
+    function closeMotion() {
+      var dx = Math.round(mx), dy = Math.round(my);
+      if (dx || dy) {
+        queue.push({ t: 'm', k: 'mv', dx: dx, dy: dy });
+        mx -= dx; my -= dy;
+      }
+      var s = Math.round(sy);
+      if (s) {
+        queue.push({ t: 'm', k: 'sc', dy: s });
+        sy -= s;
+      }
+    }
+
+    function pending() {
+      return queue.length > 0 || Math.round(mx) !== 0 || Math.round(my) !== 0 ||
+             Math.round(sy) !== 0;
+    }
+
+    function take() {
+      var batch = [], bytes = 0;
+      while (queue.length && batch.length < d.maxOps) {
+        var size = utf8Length(JSON.stringify(queue[0])) + 1;
+        if (batch.length && bytes + size > d.maxBytes) break;
+        batch.push(queue.shift());
+        bytes += size;
+      }
+      return batch;
+    }
+
+    function flush() {
+      timer = false;
+      closeMotion();
+      if (!queue.length) return;
+      busy = true;
+      var batch = take(), sent;
+      try { sent = Promise.resolve(d.send(batch)); } catch (e) { sent = Promise.reject(e); }
+      sent.then(done, done);
+    }
+
+    // The answer is back: whatever piled up meanwhile goes now, without another
+    // window, since it has already waited at least as long as the request took.
+    function done() {
+      busy = false;
+      if (pending()) flush();
+    }
+
+    function schedule() {
+      if (busy || timer) return;
+      timer = true;
+      d.setTimeout(flush, d.windowMs);
+    }
+
+    return {
+      op: function (o) { closeMotion(); queue.push(o); schedule(); },
+      move: function (dx, dy) { mx += dx; my += dy; schedule(); },
+      scroll: function (dy) { sy += dy; schedule(); }
+    };
+  }
+
+  return { create: create, utf8Length: utf8Length };
+})();
+</script>
 
 <script>
 (function () {
@@ -922,34 +1035,25 @@ var Rekey = (function () {
   }
   if (secret && token && rekey.isPending()) startRekey();
 
-  // Quantize sends to a fixed time grid: buffer ops and flush on a timer instead
-  // of firing the instant a key is pressed. This batches bursts into one request,
-  // coalesces mouse-move/scroll deltas (so a drag is a few summed moves, not
-  // dozens of messages), and blurs precise inter-keystroke timing (a known side
-  // channel). Light touch — true timing privacy would need constant-rate cover.
-  var FLUSH_MS = 50;
-  var opQueue = [];
-  var pendMove = { dx: 0, dy: 0 };
-  var pendScroll = { dy: 0 };
-  var flushTimer = null;
-
-  function scheduleFlush() {
-    if (!flushTimer) flushTimer = setTimeout(doFlush, FLUSH_MS);
-  }
-  function doFlush() {
-    flushTimer = null;
-    var batch = [];
-    if (pendMove.dx || pendMove.dy) {
-      batch.push({ t: 'm', k: 'mv', dx: Math.round(pendMove.dx), dy: Math.round(pendMove.dy) });
-      pendMove.dx = 0; pendMove.dy = 0;
-    }
-    if (pendScroll.dy) {
-      batch.push({ t: 'm', k: 'sc', dy: Math.round(pendScroll.dy) });
-      pendScroll.dy = 0;
-    }
-    if (opQueue.length) { batch = batch.concat(opQueue); opQueue = []; }
-    if (batch.length) flushBatch(batch);
-  }
+  // Input goes out in batches (Batcher, above): at once, or, while a request is
+  // still out, as soon as its answer is back. A burst becomes a few requests and
+  // a drag a few summed moves, not dozens of messages. There is no waiting window:
+  // merging does the batching, and a window measured from the first input never
+  // hid keystroke timing anyway (docs/security.md). The 0 still matters: two
+  // operations queued by one touch or key event go out together, instead of the
+  // second one waiting a whole round trip behind the first.
+  //
+  // The caps only bite after a stall (or a long paste): a request carries at most
+  // 32 operations and about 16 KB of them, well inside the servers' 64 KB body
+  // limit once encrypted and encoded, and short enough for the Mac to get through
+  // quickly so the next one is not kept waiting.
+  var batcher = Batcher.create({
+    send: flushBatch,
+    setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+    windowMs: 0,
+    maxOps: 32,
+    maxBytes: 16 * 1024
+  });
 
   function haveSecret() {
     if (secret && token) return true;
@@ -961,19 +1065,16 @@ var Rekey = (function () {
   // Discrete ops (keys, clicks).
   function sendOp(op) {
     if (!haveSecret()) return;
-    opQueue.push(op);
-    scheduleFlush();
+    batcher.op(op);
   }
   // Coalesced relative mouse movement / scrolling.
   function moveMouse(dx, dy) {
     if (!secret || !token) return;
-    pendMove.dx += dx; pendMove.dy += dy;
-    scheduleFlush();
+    batcher.move(dx, dy);
   }
   function scrollMouse(dy) {
     if (!secret || !token) return;
-    pendScroll.dy += dy;
-    scheduleFlush();
+    batcher.scroll(dy);
   }
   function clickMouse(btn) { sendOp({ t: 'm', k: 'cl', btn: btn }); }
   // Press-and-hold buttons: button-down on press, button-up on release. While a

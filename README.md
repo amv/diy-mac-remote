@@ -53,9 +53,12 @@ The app opens on the **Mouse** tab. It's a remote trackpad:
   click, closes it). It needs no permission: it's `open -a "Mission Control"`.
 - A **sensitivity** slider at the top scales pointer speed (0.5–6×, default 2.5).
 
-Moves and scrolls are coalesced client-side and sent on the same ~50 ms grid as
-keystrokes, so a drag becomes a few summed deltas rather than a flood of
-messages.
+Moves and scrolls are coalesced client-side and sent together with keystrokes:
+input goes out at once, and while an earlier request is still waiting for its
+answer, whatever arrives meanwhile is merged into the next one. A drag becomes a few summed deltas rather than a flood of messages, and a
+slow connection gets fewer, larger requests instead of a backlog for the cursor
+to trail behind. Clicks and keys keep their place among the moves, so a drag
+made while a request is out still arrives as a drag.
 
 ### The media tab
 
