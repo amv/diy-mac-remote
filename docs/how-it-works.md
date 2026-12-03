@@ -271,6 +271,8 @@ order.
   - `app/envelope.js` — nonces, counters, and opening the `/msg` envelope.
   - `app/input.js` — key, mouse and media-control ops to events (and what to
     refuse).
+  - `app/pointer.js` — where a mouse move lands: never past the edge of the
+    screen, asked of the live display arrangement on every move.
   - `app/keys.js` — the key-code and modifier maps.
   - `app/netinfo.js` — `.local` / MagicDNS / LAN-IP detection and the address
     that goes into the QR.
@@ -332,6 +334,10 @@ auditable as the code it checks. It covers the security-critical parts:
   than unlikely — whatever the phone sends lands inside a quoted literal on
   exactly one line, and every other line is one this project wrote. Also what
   each media control turns into, and that a name not on the list runs nothing.
+- **`pointer.test.js`** — where a mouse move lands. A push past a screen edge
+  stops on that edge, so the way back has no dead zone. A move still crosses
+  onto another display, and a display plugged in, unplugged or resized between
+  two moves is what the second one sees.
 - **`protocol.test.js`** — the line protocol: that a value survives the trip
   whatever it holds, and that nothing a client can send — a newline, a stray
   percent sign, bytes that aren't text — can break the framing.
@@ -353,6 +359,9 @@ at the screen, so it has a script of its own:
                              # click into a scratch document first
 ./test/jxa-smoke.sh --unicode  # which ways of posting literal text this Mac's
                              # JXA bridge accepts (see How it works)
+./test/jxa-smoke.sh --edges  # push the pointer past every screen edge: it must
+                             # stop there and come straight back (twice, so you
+                             # can change displays in between)
 ```
 
 The first uses a throwaway `HOME`, so it mints its own pairing and leaves yours

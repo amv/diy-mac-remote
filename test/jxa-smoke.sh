@@ -20,6 +20,9 @@
 #                                Mac's JXA bridge actually accepts — the answer
 #                                decides whether the keyboard can type characters
 #                                your layout has no key for
+#   ./test/jxa-smoke.sh --edges  push the pointer past every screen edge and
+#                                check it stops there and comes straight back;
+#                                twice, so you can change displays in between
 #
 # The first mode uses a throwaway HOME, so it mints its own pairing and leaves
 # your real one alone.
@@ -41,6 +44,10 @@ fi
 
 if [ "${1:-}" = "--unicode" ]; then
   exec osascript -l JavaScript "$SCRIPT_DIR/unicode-probe.jxa.js"
+fi
+
+if [ "${1:-}" = "--edges" ]; then
+  exec osascript -l JavaScript "$SCRIPT_DIR/edge-probe.jxa.js"
 fi
 
 HOME_DIR="$(mktemp -d "${TMPDIR:-/tmp}/diymac-smoke.XXXXXX")"

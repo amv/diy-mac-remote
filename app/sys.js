@@ -31,6 +31,9 @@
 //   lanAddresses()      -> array of non-internal IPv4 addresses
 //   input.keyScript(s)  -> run one AppleScript program of keystrokes (input.js)
 //   input.mouse(cmd)    -> post one mouse command
+//   input.screens       the live display arrangement a move is kept inside
+//                       (app/pointer.js); JXA host only, also read by
+//                       test/edge-probe.jxa.js
 //   input.mediaCommand(n) -> send one MediaRemote command (play/pause, next,
 //                          previous) to the Now Playing app — see input.js
 //   input.keyEvent(code, down) -> post one key going down or up (dictation)

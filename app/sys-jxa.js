@@ -126,6 +126,54 @@ var downCount = { 0: 1, 1: 1 };
 function location() { return $.CGEventGetLocation($.CGEventCreate($())); }
 function post(ev) { $.CGEventPost(HID_TAP, ev); }
 
+// The live display arrangement, which app/pointer.js keeps every move inside.
+// Each answer is a fresh question to CoreGraphics and none is kept, so displays
+// that come, go, move or change resolution while the server runs are what the
+// very next move sees.
+var pointer = require('./pointer');
+var displayDoubtLogged = false;
+
+// CGGetDisplaysWithPoint with room for one display: its id, null when the point
+// is on no display, undefined when the bridge gives no usable answer. Then the
+// move goes unclamped, as before this existed, and the log says why once: an
+// unclamped pointer still works, it only has the dead zone back.
+function displayAt(p) {
+  var id = Ref(), count = Ref(), err, n, d, why;
+  try {
+    err = num($.CGGetDisplaysWithPoint($.CGPointMake(p.x, p.y), 1, id, count));
+    n = num(count[0]);
+    if (err === 0 && n === 0) return null;
+    d = num(id[0]);
+    if (err === 0 && n > 0 && isFinite(d)) return d;
+    why = err !== 0 ? 'CGError ' + err : 'no display count came back';
+  } catch (e) {
+    why = String(e && e.message || e);
+  }
+  if (!displayDoubtLogged) {
+    displayDoubtLogged = true;
+    log('The pointer is not kept on the screen: CoreGraphics could not say which ' +
+        'display a point is on (' + why + '). Pushing it past an edge leaves a ' +
+        'dead zone on the way back.');
+  }
+  return undefined;
+}
+
+function displayBounds(id) {
+  try {
+    var r = $.CGDisplayBounds(id);
+    return { x: num(r.origin.x), y: num(r.origin.y),
+             w: num(r.size.width), h: num(r.size.height) };
+  } catch (e) {
+    return null;
+  }
+}
+
+var screens = {
+  displayAt: displayAt,
+  bounds: displayBounds,
+  main: function () { return num($.CGMainDisplayID()); },
+};
+
 function clickCount(btn, p) {
   var now = Date.now();
   if (btn === lastClick.btn && now - lastClick.t < 500 &&
@@ -141,7 +189,9 @@ function clickCount(btn, p) {
 function mouse(c) {
   if (c.k === 'mv') {
     var l = location();
-    var mp = $.CGPointMake(l.x + c.dx, l.y + c.dy);
+    var from = { x: num(l.x), y: num(l.y) };
+    var to = pointer.moveTarget(from, { x: from.x + c.dx, y: from.y + c.dy }, screens);
+    var mp = $.CGPointMake(to.x, to.y);
     // While a button is held, send the matching drag event instead of a plain
     // move — press-hold plus move is how a drag-and-drop is made.
     var type = leftDown ? L_DRAG : (rightDown ? R_DRAG : MOUSE_MOVED);
@@ -382,6 +432,7 @@ var sys = {
   input: {
     keyScript: runScript,
     mouse: mouse,
+    screens: screens,
     mediaCommand: mediaCommand,
     keyEvent: keyEvent,
     sleep: function (seconds) {
