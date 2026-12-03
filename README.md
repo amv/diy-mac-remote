@@ -51,7 +51,7 @@ The app opens on the **Mouse** tab. It's a remote trackpad:
   release to drop.
 - A **Mission Control** button under them opens Mission Control (Esc, or a
   click, closes it). It needs no permission: it's `open -a "Mission Control"`.
-- A **sensitivity** slider at the top scales pointer speed (0.5–6×, default 2.5).
+- A **sensitivity** slider at the top scales pointer and scroll speed (0.5–6×, default 2.5). The phone remembers where it was left.
 
 Moves and scrolls are coalesced client-side and sent together with keystrokes:
 input goes out at once, and while an earlier request is still waiting for its

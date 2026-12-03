@@ -1329,10 +1329,21 @@ var Batcher = (function () {
   });
 
   // ---- mouse tab: drag to move, tap to click, side strip to scroll ----
+  // The Speed slider scales both the pointer and the scroll strip. Its position is
+  // kept on the phone, so the app opens where it was last left.
+  var SENS_KEY = 'diy-mac-remote_sens';
   var sens = document.getElementById('sens');
+  var SENS_DEFAULT = Number(sens.defaultValue); // the value="" in the markup
+  var savedSens = Number(storage.get(SENS_KEY));
+  if (savedSens >= Number(sens.min) && savedSens <= Number(sens.max)) sens.value = String(savedSens);
   var sensitivity = Number(sens.value);
-  sens.addEventListener('input', function () { sensitivity = Number(sens.value); });
+  sens.addEventListener('input', function () {
+    sensitivity = Number(sens.value);
+    storage.set(SENS_KEY, sens.value);
+  });
 
+  // Scroll speed at the slider's default position; the slider scales it in the
+  // same proportion as the pointer (half the speed, half the scroll).
   var SCROLL_SPEED = 1.2;
   // Velocity-based acceleration for the scroll strip: a fast flick scrolls more
   // than a slow drag over the same distance. The multiplier is 1 + GAIN*|v| (v in
@@ -1384,7 +1395,7 @@ var Batcher = (function () {
     var v = dt > 0 ? Math.abs(dy) / dt : 0; // px per ms
     var accel = 1 + Math.min(v * SCROLL_ACCEL_GAIN, SCROLL_ACCEL_MAX);
     // Drag down -> scroll content down (wheel-down is negative for CG).
-    scrollMouse(-dy * SCROLL_SPEED * accel);
+    scrollMouse(-dy * SCROLL_SPEED * (sensitivity / SENS_DEFAULT) * accel);
   }, { passive: false });
   strip.addEventListener('touchend', function (e) {
     e.preventDefault();
